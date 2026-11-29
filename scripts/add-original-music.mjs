@@ -8,24 +8,24 @@
 //
 // Safe to repeat: ids are deterministic and existing rows are left alone.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import net from "node:net";
-import { networkInterfaces } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createDatabase } from "../apps/api/src/database.mjs";
+import {
+  addTrack,
+  ensureAlbum,
+  ensureArtist,
+  ensureOwner,
+  ensurePlaylist,
+  ensureSource,
+  mediaDir,
+  uid,
+  withCatalog,
+} from "./lib/personal-catalog.mjs";
 
 const SR = 22050;
-const PERSONAL_PORT = 4103;
-const OWNER = "10000000-0000-4000-8000-000000000999";
-const mediaDir = new URL("../apps/api/data/personal-media/", import.meta.url);
 const EVIDENCE =
   "scripts/add-original-music.mjs original synthesized composition";
 
-const uid = (key) => {
-  const h = createHash("sha1").update(`wave-original:${key}`).digest("hex");
-  const variant = ((parseInt(h[16], 16) & 3) | 8).toString(16);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const prng = (seed) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -524,164 +524,93 @@ function wavBuffer(samples) {
 }
 
 // -------------------------------------------------------------- database
-const inUse = (host) =>
-  new Promise((resolve) => {
-    const socket = net.connect({ host, port: PERSONAL_PORT, timeout: 800 });
-    socket.once("connect", () => (socket.destroy(), resolve(true)));
-    socket.once("error", () => resolve(false));
-    socket.once("timeout", () => (socket.destroy(), resolve(false)));
-  });
-const hosts = [
-  "127.0.0.1",
-  ...Object.values(networkInterfaces())
-    .flat()
-    .filter((x) => x?.family === "IPv4")
-    .map((x) => x.address),
-];
-for (const host of new Set(hosts))
-  if (await inUse(host)) {
-    console.error(
-      `The personal API is running on ${host}:${PERSONAL_PORT}. Stop it first (PGlite allows one process), then re-run.`,
-    );
-    process.exit(1);
-  }
-
-await mkdir(mediaDir, { recursive: true });
-const db = await createDatabase({ mode: "local", personalTest: true });
 const sourceId = uid("source");
 const artistId = (name) => uid(`artist:${name}`);
 const albumId = (name) => uid(`album:${name}`);
 let added = 0;
-try {
-  await db.system(async (c) => {
-    await c.query(
-      "insert into auth.users(id) values($1) on conflict do nothing",
-      [OWNER],
-    );
-    await c.query(
-      "insert into music.profiles(user_id,display_name) values($1,'Wave Studio') on conflict(user_id) do nothing",
-      [OWNER],
-    );
-    await c.query(
-      "insert into music.catalog_sources(id,name,kind,agreement_ref) values($1,'Original synthesized recordings','direct',$2) on conflict(id) do nothing",
-      [sourceId, EVIDENCE],
-    );
-    for (const [name, , genre] of ARTISTS)
-      await c.query(
-        "insert into music.artists(id,name,search_text,bio,status) values($1,$2,$2,$3,'published') on conflict(id) do nothing",
-        [
-          artistId(name),
-          name,
-          `A fictional ${genre.toLowerCase()} project. Original synthesized recordings made for Wave.`,
-        ],
-      );
-    for (const [name, , , titles, album] of ARTISTS)
-      await c.query(
-        "insert into music.albums(id,title,search_text,release_date,status,release_type,expected_track_count,completeness) values($1,$2,$3,'2026-11-01','published','ep',$4,'complete') on conflict(id) do nothing",
-        [albumId(album), album, `${album} ${name}`, titles.length],
-      );
-
-    for (const spec of TRACKS) {
-      const trackId = uid(`track:${spec.artist}:${spec.title}`);
-      const assetId = uid(`asset:${spec.artist}:${spec.title}`);
-      const file = new URL(`${assetId}.wav`, mediaDir);
-      let audio = await readFile(file).catch(() => null);
-      if (!audio) {
-        audio = wavBuffer(compose(spec));
-        await writeFile(file, audio);
-      }
-      const known = await c.query("select 1 from music.tracks where id=$1", [
-        trackId,
-      ]);
-      if (known.rows.length) continue;
-      const size = audio.length;
-      const digest = createHash("sha256").update(audio).digest("hex");
-      const durationMs = Math.round(((size - 44) / (SR * 2)) * 1000);
-      await c.query(
-        "insert into music.media_assets(id,source_id,kind,storage_key,mime_type,byte_size,sha256,status,container,codec,sample_rate,channels,measured_duration_ms,validation_state,metadata_source) values($1,$2,'audio',$3,'audio/wav',$4,$5,'ready','wav','pcm_s16le',$6,1,$7,'validated','scripts/add-original-music.mjs')",
-        [
-          assetId,
-          sourceId,
-          `personal/${assetId}.wav`,
-          size,
-          digest,
-          SR,
-          durationMs,
-        ],
-      );
-      await c.query(
-        "insert into music.tracks(id,title,search_text,duration_ms,explicit,language_code,genres,audio_asset_id,status,content_kind,explicit_state) values($1,$2,$3,$4,false,'zxx',$5,$6,'published','recording','clean')",
-        [
-          trackId,
-          spec.title,
-          `${spec.title} ${spec.artist} ${spec.album}`,
-          durationMs,
-          [spec.genre],
-          assetId,
-        ],
-      );
-      await c.query(
-        "insert into music.track_artists(track_id,artist_id) values($1,$2)",
-        [trackId, artistId(spec.artist)],
-      );
-      await c.query(
-        "insert into music.album_tracks(album_id,track_id,track_number) values($1,$2,$3)",
-        [albumId(spec.album), trackId, spec.number],
-      );
-      const mapping = (
-        await c.query(
-          "insert into music.track_sources(track_id,source_id,external_id) values($1,$2,$3) returning id",
-          [trackId, sourceId, trackId],
-        )
-      ).rows[0].id;
-      await c.query(
-        "insert into music.content_permissions(track_source_id,territory,valid_from,evidence_ref,status) values($1,'*',now(),$2,'active')",
-        [mapping, EVIDENCE],
-      );
-      added++;
-    }
-
-    const byStyle = (...styles) =>
-      TRACKS.filter((t) => styles.includes(t.style));
-    const playlists = [
-      [
-        "Original: Everything",
-        "All 24 original recordings, front to back.",
-        TRACKS,
-      ],
-      [
-        "Original: Focus",
-        "Ambient beds and soft lo-fi for deep work.",
-        byStyle("ambient", "lofi"),
-      ],
-      [
-        "Original: Night drive",
-        "Synthwave and house for after dark.",
-        byStyle("synthwave", "house"),
-      ],
-    ];
-    for (const [title, description, list] of playlists) {
-      const playlistId = uid(`playlist:${title}`);
-      await c.query(
-        "insert into music.playlists(id,user_id,title,description,kind,is_published) values($1,$2,$3,$4,'editorial',true) on conflict(id) do nothing",
-        [playlistId, OWNER, title, description],
-      );
-      for (const [position, spec] of list.entries())
-        await c.query(
-          "insert into music.playlist_items(id,playlist_id,user_id,track_id,position) values($1,$2,$3,$4,$5) on conflict(id) do nothing",
-          [
-            uid(`item:${title}:${position}`),
-            playlistId,
-            OWNER,
-            uid(`track:${spec.artist}:${spec.title}`),
-            position,
-          ],
-        );
-    }
+await withCatalog(async (c) => {
+  await ensureOwner(c);
+  await ensureSource(c, {
+    id: sourceId,
+    name: "Original synthesized recordings",
+    evidence: EVIDENCE,
   });
-} finally {
-  await db.close();
-}
+  for (const [name, , genre] of ARTISTS)
+    await ensureArtist(c, {
+      id: artistId(name),
+      name,
+      bio: `A fictional ${genre.toLowerCase()} project. Original synthesized recordings made for Wave.`,
+    });
+  for (const [name, , , titles, album] of ARTISTS)
+    await ensureAlbum(c, {
+      id: albumId(album),
+      title: album,
+      artist: name,
+      releaseType: "ep",
+      expectedTracks: titles.length,
+    });
+
+  for (const spec of TRACKS) {
+    const assetId = uid(`asset:${spec.artist}:${spec.title}`);
+    const file = new URL(`${assetId}.wav`, mediaDir);
+    let audio = await readFile(file).catch(() => null);
+    if (!audio) {
+      audio = wavBuffer(compose(spec));
+      await writeFile(file, audio);
+    }
+    const created = await addTrack(c, {
+      id: uid(`track:${spec.artist}:${spec.title}`),
+      assetId,
+      sourceId,
+      title: spec.title,
+      artist: spec.artist,
+      album: spec.album,
+      artistId: artistId(spec.artist),
+      albumId: albumId(spec.album),
+      number: spec.number,
+      genre: spec.genre,
+      durationMs: Math.round(((audio.length - 44) / (SR * 2)) * 1000),
+      size: audio.length,
+      sha256: createHash("sha256").update(audio).digest("hex"),
+      ext: "wav",
+      mime: "audio/wav",
+      container: "wav",
+      codec: "pcm_s16le",
+      sampleRate: SR,
+      channels: 1,
+      metadataSource: "scripts/add-original-music.mjs",
+      evidence: EVIDENCE,
+    });
+    if (created) added++;
+  }
+
+  const byStyle = (...styles) => TRACKS.filter((t) => styles.includes(t.style));
+  const playlists = [
+    [
+      "Original: Everything",
+      "All 24 original recordings, front to back.",
+      TRACKS,
+    ],
+    [
+      "Original: Focus",
+      "Ambient beds and soft lo-fi for deep work.",
+      byStyle("ambient", "lofi"),
+    ],
+    [
+      "Original: Night drive",
+      "Synthwave and house for after dark.",
+      byStyle("synthwave", "house"),
+    ],
+  ];
+  for (const [title, description, list] of playlists)
+    await ensurePlaylist(c, {
+      id: uid(`playlist:${title}`),
+      title,
+      description,
+      trackIds: list.map((s) => uid(`track:${s.artist}:${s.title}`)),
+      itemKey: (position) => uid(`item:${title}:${position}`),
+    });
+});
 console.log(
   `Done. ${added} new tracks added (${TRACKS.length - added} already present). Audio: ${fileURLToPath(mediaDir)}`,
 );
