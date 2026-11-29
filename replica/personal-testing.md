@@ -31,6 +31,10 @@ Use Expo Go signed into **azatkabulov**, allow Local Network access, and scan th
 
 Database: `apps/api/data/personal-postgres`; media/provenance: `apps/api/data/personal-media`; pre-import backup: `apps/api/data/catalog-backups/before-expansion-20261026-070549/`. All are gitignored and excluded from EAS uploads. Stop the personal API before opening the embedded PGlite database from any other process. Never reuse the private personal manifest as a production artist/label grant. The managed-provider importer remains WAV-only. No broad automatic download resolver was added.
 
+## Adding more music (original recordings)
+
+`node scripts/add-original-music.mjs` adds 24 original instrumental tracks (8 fictional artists, one EP each, plus the editorial playlists Original: Everything / Focus / Night drive) to the personal catalog. The audio is synthesized by the script itself, so it has no third-party samples or licensing question. Stop the personal API first (PGlite allows one process), run the script (about two minutes the first time, under a second after), then restart the API and refresh the phones. It writes 16-bit PCM WAV files (about 90 MB total) to `apps/api/data/personal-media/` and is safe to repeat: ids are deterministic and existing rows are left alone. Take a backup of `apps/api/data/personal-postgres` first, as with any catalog change.
+
 ## Checks and remaining acceptance
 
 40/40 browser E2E, 24/24 client/data/locale tests, 23/23 API tests and candidate export/check evidence are recorded in `tasks/implementation-status.md`. Fresh lint/typecheck passed. EN/RU/TK dictionaries and device-language/Settings selection are included; native language, accessibility and layout acceptance remain open.
