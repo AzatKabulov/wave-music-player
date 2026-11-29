@@ -6,7 +6,7 @@ Written 2026-11-29 for the owner to follow without Claude having AWS access. Reg
 
 **Not included:** your 58 songs and your old account live only on your Windows PC. The online app starts with an empty catalog and a brand-new account until they are uploaded from the PC.
 
-**Rough cost (my estimate from memory, not checked against AWS pricing; confirm in the console's estimate):** t3.small about US$19/month, public IPv4 address about US$4/month, 16 GB disk about US$2/month. CloudFront for one person should be inside its free allowance. Total roughly US$25/month, so US$100 of credits lasts about 3-4 months. A t3.micro is about half the price but can run out of memory while building the image.
+**Cost (Sydney on-demand prices from AWS's public price list, published 2026-11-24):** `t4g.micro` (2 vCPU, 1 GiB, ARM) US$0.0106/hour = about **US$7.74/month**; a public IPv4 address US$0.005/hour = about **US$3.65/month**; a 12 GiB disk about US$1/month (my estimate, not looked up). CloudFront for one person should be inside its free allowance (not verified). Total about **US$12.5/month**, so US$100 of credits lasts roughly 8 months. For comparison `t3.small` would be US$19.27/month on its own. `t4g.nano` (0.5 GiB) is US$3.87/month but is too small to build or comfortably run this API. Prices exclude tax and may change; the EC2 launch screen shows a current estimate.
 
 Console wording in the new AWS experience may differ slightly from what is written here. If a screen looks different, send a screenshot of it.
 
@@ -65,13 +65,13 @@ Confirm the Region in the top-right selector first (and in AWS Settings -> your 
 EC2 -> **Launch instance**:
 
 - Name: `musify-api`
-- AMI: **Amazon Linux 2023**
-- Instance type: **t3.small** (if your plan only allows "Free tier eligible" types, pick that one and add 2 GB of swap; see Troubleshooting)
+- AMI: **Amazon Linux 2023**, architecture **64-bit (Arm)**. The Arm choice is what makes the cheaper `t4g` type available; the API's dependencies include Arm builds.
+- Instance type: **t4g.micro** (if your plan only offers other "Free tier eligible" types, pick one of those; `t3.micro` also works)
 - Key pair: **Proceed without a key pair** (you will connect from the browser)
 - Network settings -> create a security group with:
   - **HTTP (80) from Anywhere** (CloudFront needs it)
   - **SSH (22) from Anywhere**, only for setup, because the browser terminal connects from AWS addresses. **Delete this rule when setup is finished.**
-- Storage: **16 GiB gp3**
+- Storage: **12 GiB gp3**
 - Launch.
 
 ### B2. Give it a fixed address
@@ -99,6 +99,16 @@ Wait until the status says **Deployed** (5-10 minutes) and copy the **Distributi
 EC2 -> Instances -> select `musify-api` -> **Connect -> EC2 Instance Connect -> Connect**. A terminal opens in the browser. Paste each block.
 
 ### C1. Install tools and build the image (takes a few minutes)
+
+The first block adds 2 GB of swap, because 1 GiB of memory is tight while building. It survives reboots.
+
+```bash
+sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Then:
 
 ```bash
 sudo dnf install -y docker git
@@ -187,7 +197,7 @@ sudo docker rm -f musify-api
 | `ENETUNREACH` or a timeout to `db.<ref>.supabase.co` | You used the direct database host. Use the Session pooler host (A3). |
 | `password authentication failed` | Wrong password or login name; for the pooler it must be `musify_api_user.<project-ref>`. |
 | Login errors mentioning superuser / BYPASSRLS / admin role | The two logins were created with other attributes or share a role. Re-run A1 exactly. |
-| `docker build` killed / out of memory | Add swap: `sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`, then build again. |
+| `docker build` killed / out of memory | Check swap is on (`free -m` shows 2 GB swap; if not, repeat the swap block in C1), then build again. If it still fails, build once on a bigger type (stop the instance, change type to `t4g.small`, build, change back). |
 | CloudFront shows 502/504 | Container not running (`sudo docker ps`), or the security group has no HTTP (80) rule. |
 
 ## Known limits
