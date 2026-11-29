@@ -42,7 +42,7 @@ Dashboard -> **Authentication -> Users -> Add user -> Create new user**. Enter y
 ### A3. Collect five values (keep them in a password manager)
 
 1. **Secret key:** Project Settings -> **API Keys** -> *Secret key* (starts with `sb_secret_`). Never put it in git, chat, or the phone app.
-2. **Database host:** click **Connect** (top of the dashboard) -> **Session pooler** -> copy the host, something like `aws-0-ap-southeast-2.pooler.supabase.com`, port `5432`. Use the pooler, not the direct `db.<ref>.supabase.co` host: the direct host is IPv6-only and the EC2 server uses IPv4.
+2. **Database host:** click **Connect** (top of the dashboard) -> **Session pooler** -> copy the host, for this project `aws-1-ap-southeast-2.pooler.supabase.com` (copy the exact host from the dialog; other projects can use `aws-0-...`), port `5432`. Use the pooler, not the direct `db.<ref>.supabase.co` host: the direct host is IPv6-only and the EC2 server uses IPv4.
 3. **Login names:** with the pooler the user name is `<role>.<project-ref>`, so use `musify_api_user.pkxnmxyhmotgsrlhvefj` and `musify_api_admin.pkxnmxyhmotgsrlhvefj`.
 4. **Database CA certificate:** Project Settings -> **Database** -> **SSL Configuration** -> *Download certificate*. Open the file in a text editor; you will paste its contents on the server.
 5. **Your user UID** from A2.
