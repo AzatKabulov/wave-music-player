@@ -1,28 +1,46 @@
 {
-  "cli": { "appVersionSource": "local" },
+  "cli": {
+    "appVersionSource": "local"
+  },
   "build": {
     "personal": {
       "distribution": "internal",
-      "android": { "buildType": "apk" },
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_PERSONAL_TEST": "1",
         "EXPO_PUBLIC_API_URL": "http://192.168.0.4:4103"
-      }
+      },
+      "channel": "personal"
     },
-    "development": { "developmentClient": true, "distribution": "internal" },
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "channel": "development"
+    },
     "online-test": {
       "distribution": "internal",
       "environment": "preview",
-      "android": { "buildType": "apk" },
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_PERSONAL_TEST": "0",
         "EXPO_PUBLIC_ONLINE_TEST": "1"
-      }
+      },
+      "channel": "online-test"
     },
     "preview": {
       "distribution": "internal",
-      "android": { "buildType": "apk" }
+      "android": {
+        "buildType": "apk"
+      },
+      "channel": "preview"
     },
-    "production": { "autoIncrement": true }
+    "production": {
+      "autoIncrement": true,
+      "channel": "production"
+    }
   }
 }
